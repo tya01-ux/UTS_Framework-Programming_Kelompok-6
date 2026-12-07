@@ -1,39 +1,22 @@
-
-import {
-  Entity,
-  PrimaryGeneratedColumn,
-  Column,
-  ManyToOne,
-  JoinColumn,
-  Unique,
-} from 'typeorm';
-
+import { Entity, JoinColumn, ManyToOne, PrimaryColumn } from 'typeorm';
 import type { Relation } from 'typeorm';
-
-import { User } from '../../users/entities/user.entity';
+import { Member } from '../../members/entities/member.entity';
 import { Role } from './role.entity';
 
-@Entity('user_roles')
-@Unique(['userId', 'roleId'])
+@Entity({ name: 'user_roles' })
 export class UserRole {
-  @PrimaryGeneratedColumn('uuid')
-  id: string;
+  // id Member = integer, jadi bukan uuid lagi
+  @PrimaryColumn({ name: 'user_id', type: 'int' })
+  userId: number;
 
-  @Column({ name: 'user_id' })
-  userId: string;
-
-  @Column({ name: 'role_id' })
+  @PrimaryColumn({ name: 'role_id', type: 'uuid' })
   roleId: string;
 
-  @ManyToOne(() => User, (user) => user.userRoles, {
-    onDelete: 'CASCADE',
-  })
+  @ManyToOne(() => Member, (member) => member.roles, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'user_id' })
-  user: Relation<User>;
+  user: Relation<Member>;
 
-  @ManyToOne(() => Role, (role) => role.userRoles, {
-    onDelete: 'RESTRICT',
-  })
+  @ManyToOne(() => Role, (role) => role.users, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'role_id' })
   role: Relation<Role>;
 }

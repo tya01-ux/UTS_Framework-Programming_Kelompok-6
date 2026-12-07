@@ -1,34 +1,45 @@
-
 import {
-  Entity,
-  PrimaryGeneratedColumn,
   Column,
+  CreateDateColumn,
+  DeleteDateColumn,
+  Entity,
   OneToMany,
+  PrimaryGeneratedColumn,
+  UpdateDateColumn,
 } from 'typeorm';
+import type { Relation } from 'typeorm';
+import { UserRole } from './user-role.entity.js';
+import { RolePermission } from '../../permissions/entities/role-permission.entity.js';
 
-import { UserRole } from './user-role.entity';
-import { RolePermission } from '../../permissions/entities/role-permisssions.entity';
-
-@Entity('roles')
+@Entity({ name: 'roles' })
 export class Role {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Column({ unique: true, length: 50 })
+  @Column({ type: 'varchar', length: 100, unique: true })
   name: string;
 
-  @Column({ nullable: true })
-  description: string;
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  description: string | null;
 
-  @Column({ default: true })
+  @Column({ type: 'boolean', default: true })
   isActive: boolean;
 
   @OneToMany(() => UserRole, (userRole) => userRole.role)
-  userRoles: UserRole[];
+  users: Relation<UserRole[]>;
 
   @OneToMany(
     () => RolePermission,
     (rolePermission) => rolePermission.role,
   )
-  rolePermissions: RolePermission[];
+  permissions: Relation<RolePermission[]>;
+
+  @CreateDateColumn({ name: 'created_at' })
+  createdAt: Date;
+
+  @UpdateDateColumn({ name: 'updated_at' })
+  updatedAt: Date;
+
+  @DeleteDateColumn({ name: 'deleted_at', nullable: true })
+  deletedAt: Date | null;
 }

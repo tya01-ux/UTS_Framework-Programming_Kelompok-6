@@ -1,10 +1,10 @@
 # API Specification - TeamFlow (Project Collaboration System)
 
-Backend NestJS + TypeORM + MySQL. Dokumentasi interaktif tersedia di Swagger: `http://localhost:3001/api/docs`.
+Backend NestJS + TypeORM + MySQL. Dokumentasi interaktif tersedia di Swagger: `http://localhost:3000/api/docs`.
 
 | Item | Nilai |
 |---|---|
-| Base URL | `http://localhost:3001/api` |
+| Base URL | `http://localhost:3000/api` |
 | Format | JSON (`Content-Type: application/json`) |
 | Autentikasi | Tidak ada |
 | Validasi | `ValidationPipe` global (`whitelist`, `forbidNonWhitelisted`, `transform`) |
@@ -646,3 +646,544 @@ Pada `PATCH`, semua field bersifat opsional (partial update).
 | Project | project_members, tasks (beserta comments), files |
 | Member | project_members, comments, files milik member tersebut |
 | Task | comments pada task tersebut |
+
+# Tambahan : Auth, Roles, Permissions
+
+## A. Perubahan di bagian yang sudah ada
+
+**Tabel info di atas**, ganti baris Autentikasi:
+
+| Item | Nilai |
+|---|---|
+| Autentikasi | Login menghasilkan JWT (`accessToken`, berlaku 24 jam). Endpoint belum diproteksi guard |
+
+**Tabel Ringkasan Endpoint**, tambahkan baris:
+
+| Resource | POST | GET (list) | GET (detail) | PATCH | DELETE |
+|---|---|---|---|---|---|
+| Roles | `/roles` | `/roles` | `/roles/:id` | `PUT /roles/:id` | `/roles/:id` |
+| Permissions | `/permissions` | `/permissions` | `/permissions/:id` | `PUT /permissions/:id` | `/permissions/:id` |
+
+Lalu tambahkan tabel baru di bawahnya:
+
+| Resource | Endpoint |
+|---|---|
+| Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/forgot-password`, `PATCH /auth/password-recovery`, `POST /auth/verify-password` |
+| Member pada Role | `GET /roles/:id/users`, `POST /roles/:id/users/:userId`, `DELETE /roles/:id/users/:userId` |
+| Permission pada Role | `GET /roles/:id/permissions`, `POST /roles/:id/permissions/:permissionId`, `DELETE /roles/:id/permissions/:permissionId` |
+
+**Bagian Members**, tambahkan `isActive` (boolean, default `true`) pada contoh response `POST /members`.
+
+**Tabel Format Error Umum**, tambahkan baris:
+
+| Status | Kapan terjadi | Contoh body |
+|---|---|---|
+| 401 Unauthorized | Login gagal (email/password salah, akun tidak aktif) | `{"statusCode":401,"message":"Email atau password salah","error":"Unauthorized"}` |
+
+Catatan: `:id` pada Roles dan Permissions berupa **UUID**. Jika bukan UUID, response 400 berisi `Validation failed (uuid is expected)`.
+
+---
+
+## B. Bagian baru
+
+## Auth
+
+Password disimpan ter-hash (bcrypt) dan tidak pernah ditampilkan. Token reset password disimpan di memori server, berlaku 15 menit, dan hilang jika server restart.
+
+### POST `/auth/register` - Mendaftarkan akun
+
+**Request body**
+
+| Field | Tipe | Wajib | Aturan |
+|---|---|---|---|
+| `name` | string | Ya | Maks 60 karakter, tidak kosong |
+| `email` | string | Ya | Format email, maks 100 karakter, unik |
+| `phone` | string | Tidak | Maks 20 karakter |
+| `password` | string | Ya | Minimal 6 karakter |
+| `confirmPassword` | string | Ya | Minimal 6 karakter, harus sama dengan `password` |
+
+```json
+{
+  "name": "Halim Wiko",
+  "email": "halim@gmail.com",
+  "phone": "081234567890",
+  "password": "password123",
+  "confirmPassword": "password123"
+}
+```
+
+**201 Created**
+
+```json
+{
+  "message": "Registrasi berhasil",
+  "user": {
+    "id": 1,
+    "name": "Halim Wiko",
+    "email": "halim@gmail.com",
+    "phone": "081234567890",
+    "isActive": true,
+    "created_at": "2026-12-07T01:00:00.000Z",
+    "updated_at": "2026-12-07T01:00:00.000Z"
+  }
+}
+```
+
+| Status | Penyebab |
+|---|---|
+| 400 | Input tidak valid / password dan konfirmasi password tidak sama |
+| 409 | Email sudah terdaftar |
+
+### POST `/auth/login` - Login
+
+**Request body**
+
+| Field | Tipe | Wajib | Aturan |
+|---|---|---|---|
+| `email` | string | Ya | Format email |
+| `password` | string | Ya | Tidak kosong |
+
+```json
+{
+  "email": "halim@gmail.com",
+  "password": "password123"
+}
+```
+
+**200 OK**
+
+```json
+{
+  "message": "User berhasil login",
+  "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.xxxxx.xxxxx",
+  "user": {
+    "id": 1,
+    "name": "Halim Wiko",
+    "email": "halim@gmail.com",
+    "phone": "081234567890",
+    "isActive": true,
+    "created_at": "2026-12-07T01:00:00.000Z",
+    "updated_at": "2026-12-07T01:00:00.000Z"
+  }
+}
+```
+
+| Status | Penyebab |
+|---|---|
+| 400 | Input tidak valid |
+| 401 | Email atau password salah / Akun user tidak aktif |
+
+### POST `/auth/forgot-password` - Meminta token reset password
+
+**Request body**
+
+| Field | Tipe | Wajib | Aturan |
+|---|---|---|---|
+| `email` | string | Ya | Format email |
+
+```json
+{
+  "email": "halim@gmail.com"
+}
+```
+
+**200 OK**
+
+```json
+{
+  "message": "Token reset password berhasil dibuat",
+  "resetToken": "9f2c1b7e...",
+  "expiresAt": "2026-12-07T01:15:00.000Z"
+}
+```
+
+| Status | Penyebab |
+|---|---|
+| 400 | Input tidak valid |
+| 404 | User dengan email {email} tidak ditemukan |
+
+### PATCH `/auth/password-recovery` - Mengubah password dengan token reset
+
+**Request body**
+
+| Field | Tipe | Wajib | Aturan |
+|---|---|---|---|
+| `email` | string | Ya | Format email |
+| `resetToken` | string | Ya | Token dari `forgot-password` |
+| `newPassword` | string | Ya | Minimal 6 karakter |
+| `confirmPassword` | string | Ya | Minimal 6 karakter, harus sama dengan `newPassword` |
+
+```json
+{
+  "email": "halim@gmail.com",
+  "resetToken": "9f2c1b7e...",
+  "newPassword": "newpassword123",
+  "confirmPassword": "newpassword123"
+}
+```
+
+**200 OK**
+
+```json
+{
+  "message": "Password berhasil diubah"
+}
+```
+
+| Status | Penyebab |
+|---|---|
+| 400 | Input tidak valid / password tidak sama / token tidak valid atau kedaluwarsa (token hanya bisa dipakai sekali) |
+| 404 | User dengan email {email} tidak ditemukan |
+
+### POST `/auth/verify-password` - Memverifikasi password
+
+**Request body**
+
+| Field | Tipe | Wajib | Aturan |
+|---|---|---|---|
+| `email` | string | Ya | Format email |
+| `password` | string | Ya | Tidak kosong |
+
+```json
+{
+  "email": "halim@gmail.com",
+  "password": "password123"
+}
+```
+
+**200 OK**
+
+```json
+{
+  "message": "Password sesuai",
+  "isValid": true
+}
+```
+
+Jika password salah, tetap 200 dengan `"message": "Password tidak sesuai"` dan `"isValid": false`.
+
+| Status | Penyebab |
+|---|---|
+| 400 | Input tidak valid |
+| 404 | User dengan email {email} tidak ditemukan |
+
+---
+
+## Roles
+
+Role bersifat global (misalnya `admin`, `manager`, `member`). Penghapusan memakai **soft delete**. Nama role harus unik, termasuk terhadap role yang sudah di-soft-delete.
+
+### Field Request Body
+
+| Field | Tipe | Wajib | Aturan |
+|---|---|---|---|
+| `name` | string | Ya | Maks 100 karakter, tidak kosong, unik |
+| `description` | string | Tidak | Maks 255 karakter, boleh `null` |
+| `isActive` | boolean | Tidak | Default `true` |
+
+Pada `PUT`, semua field bersifat opsional (partial update).
+
+### POST `/roles` - Membuat role
+
+```json
+{
+  "name": "manager",
+  "description": "Mengelola project dan task"
+}
+```
+
+**201 Created**
+
+```json
+{
+  "id": "3f8e5c1a-7b52-4c0e-9d3a-1a2b3c4d5e6f",
+  "name": "manager",
+  "description": "Mengelola project dan task",
+  "isActive": true,
+  "createdAt": "2026-12-07T01:00:00.000Z",
+  "updatedAt": "2026-12-07T01:00:00.000Z",
+  "deletedAt": null
+}
+```
+
+| Status | Penyebab |
+|---|---|
+| 400 | Input tidak valid |
+| 409 | Role {name} sudah ada |
+
+### GET `/roles` - Daftar roles
+
+**200 OK**: array objek role, terbaru lebih dulu. Role yang sudah dihapus tidak ikut ditampilkan.
+
+### GET `/roles/:id` - Detail role
+
+| Parameter | Tipe | Keterangan |
+|---|---|---|
+| `id` | UUID (path) | ID role |
+
+**200 OK**: objek role.
+
+| Status | Penyebab |
+|---|---|
+| 400 | `id` bukan UUID |
+| 404 | Role {id} tidak ditemukan |
+
+### PUT `/roles/:id` - Mengubah role
+
+```json
+{
+  "description": "Mengelola project, task, dan anggota"
+}
+```
+
+**200 OK**: objek hasil pembaruan.
+
+| Status | Penyebab |
+|---|---|
+| 400 | Input tidak valid / `id` bukan UUID |
+| 404 | Role {id} tidak ditemukan |
+| 409 | Role {name} sudah ada |
+
+### DELETE `/roles/:id` - Menghapus role (soft delete)
+
+**200 OK**
+
+```json
+{
+  "message": "Role 3f8e5c1a-7b52-4c0e-9d3a-1a2b3c4d5e6f berhasil dihapus",
+  "deletedId": "3f8e5c1a-7b52-4c0e-9d3a-1a2b3c4d5e6f"
+}
+```
+
+| Status | Penyebab |
+|---|---|
+| 400 | `id` bukan UUID |
+| 404 | Role {id} tidak ditemukan |
+
+### Assign Member ke Role
+
+Parameter `:id` adalah UUID role, `:userId` adalah ID member (integer).
+
+#### GET `/roles/:id/users` - Daftar member pada role
+
+**200 OK**
+
+```json
+[
+  {
+    "roleId": "3f8e5c1a-7b52-4c0e-9d3a-1a2b3c4d5e6f",
+    "userId": 1,
+    "user": {
+      "id": 1,
+      "name": "Halim Wiko",
+      "email": "halim@gmail.com",
+      "phone": "081234567890",
+      "isActive": true
+    }
+  }
+]
+```
+
+| Status | Penyebab |
+|---|---|
+| 400 | `id` bukan UUID |
+| 404 | Role {id} tidak ditemukan |
+
+#### POST `/roles/:id/users/:userId` - Menambahkan member ke role
+
+Tanpa request body.
+
+**201 Created**
+
+```json
+{
+  "roleId": "3f8e5c1a-7b52-4c0e-9d3a-1a2b3c4d5e6f",
+  "userId": 1
+}
+```
+
+| Status | Penyebab |
+|---|---|
+| 400 | `id` bukan UUID / `userId` bukan angka |
+| 404 | Role {id} tidak ditemukan / User {userId} tidak ditemukan |
+| 409 | User sudah ditambahkan ke role ini |
+
+#### DELETE `/roles/:id/users/:userId` - Mengeluarkan member dari role
+
+**200 OK**
+
+```json
+{
+  "message": "User berhasil dihapus dari role"
+}
+```
+
+| Status | Penyebab |
+|---|---|
+| 400 | `id` bukan UUID / `userId` bukan angka |
+| 404 | Role {id} tidak ditemukan / User tidak terdaftar pada role ini |
+
+### Assign Permission ke Role
+
+Parameter `:id` adalah UUID role, `:permissionId` adalah UUID permission.
+
+#### GET `/roles/:id/permissions` - Daftar permission pada role
+
+**200 OK**
+
+```json
+[
+  {
+    "roleId": "3f8e5c1a-7b52-4c0e-9d3a-1a2b3c4d5e6f",
+    "permissionId": "a1b2c3d4-1111-4222-8333-444455556666",
+    "permission": {
+      "id": "a1b2c3d4-1111-4222-8333-444455556666",
+      "name": "tasks:create",
+      "description": "Membuat task",
+      "isActive": true
+    }
+  }
+]
+```
+
+| Status | Penyebab |
+|---|---|
+| 400 | `id` bukan UUID |
+| 404 | Role {id} tidak ditemukan |
+
+#### POST `/roles/:id/permissions/:permissionId` - Menambahkan permission ke role
+
+Tanpa request body.
+
+**201 Created**
+
+```json
+{
+  "roleId": "3f8e5c1a-7b52-4c0e-9d3a-1a2b3c4d5e6f",
+  "permissionId": "a1b2c3d4-1111-4222-8333-444455556666"
+}
+```
+
+| Status | Penyebab |
+|---|---|
+| 400 | `id` / `permissionId` bukan UUID |
+| 404 | Role {id} tidak ditemukan / Permission {permissionId} tidak ditemukan |
+| 409 | Permission sudah ditambahkan ke role ini |
+
+#### DELETE `/roles/:id/permissions/:permissionId` - Mencabut permission dari role
+
+**200 OK**
+
+```json
+{
+  "message": "Permission berhasil dihapus dari role"
+}
+```
+
+| Status | Penyebab |
+|---|---|
+| 400 | `id` / `permissionId` bukan UUID |
+| 404 | Role {id} tidak ditemukan / Permission tidak terdaftar pada role ini |
+
+---
+
+## Permissions
+
+Penamaan memakai format `entitas:aksi` (contoh `projects:create`, `tasks:update`). Penghapusan memakai **soft delete**. Nama permission harus unik, termasuk terhadap permission yang sudah di-soft-delete.
+
+### Field Request Body
+
+| Field | Tipe | Wajib | Aturan |
+|---|---|---|---|
+| `name` | string | Ya | Maks 100 karakter, tidak kosong, unik |
+| `description` | string | Tidak | Maks 255 karakter, boleh `null` |
+| `isActive` | boolean | Tidak | Default `true` |
+
+Pada `PUT`, semua field bersifat opsional (partial update).
+
+### POST `/permissions` - Membuat permission
+
+```json
+{
+  "name": "tasks:create",
+  "description": "Membuat task"
+}
+```
+
+**201 Created**
+
+```json
+{
+  "id": "a1b2c3d4-1111-4222-8333-444455556666",
+  "name": "tasks:create",
+  "description": "Membuat task",
+  "isActive": true,
+  "createdAt": "2026-12-07T01:00:00.000Z",
+  "updatedAt": "2026-12-07T01:00:00.000Z",
+  "deletedAt": null
+}
+```
+
+| Status | Penyebab |
+|---|---|
+| 400 | Input tidak valid |
+| 409 | Permission {name} sudah ada |
+
+### GET `/permissions` - Daftar permissions
+
+**200 OK**: array objek permission, terbaru lebih dulu.
+
+### GET `/permissions/:id` - Detail permission
+
+| Parameter | Tipe | Keterangan |
+|---|---|---|
+| `id` | UUID (path) | ID permission |
+
+**200 OK**: objek permission.
+
+| Status | Penyebab |
+|---|---|
+| 400 | `id` bukan UUID |
+| 404 | Permission {id} tidak ditemukan |
+
+### PUT `/permissions/:id` - Mengubah permission
+
+```json
+{
+  "description": "Membuat task baru dalam project"
+}
+```
+
+**200 OK**: objek hasil pembaruan.
+
+| Status | Penyebab |
+|---|---|
+| 400 | Input tidak valid / `id` bukan UUID |
+| 404 | Permission {id} tidak ditemukan |
+| 409 | Permission {name} sudah ada |
+
+### DELETE `/permissions/:id` - Menghapus permission (soft delete)
+
+**200 OK**
+
+```json
+{
+  "message": "Permission a1b2c3d4-1111-4222-8333-444455556666 berhasil dihapus",
+  "deletedId": "a1b2c3d4-1111-4222-8333-444455556666"
+}
+```
+
+| Status | Penyebab |
+|---|---|
+| 400 | `id` bukan UUID |
+| 404 | Permission {id} tidak ditemukan |
+
+---
+
+## C. Tambahan di tabel "Aturan Penghapusan (Cascade)"
+
+| Jika dihapus | Ikut terhapus |
+|---|---|
+| Member | (tambahan) relasi member-role miliknya (`user_roles`) |
+| Role (soft delete) | Tidak ada. Role hanya ditandai terhapus, relasi ke member dan permission tetap tersimpan |
+| Permission (soft delete) | Tidak ada. Permission hanya ditandai terhapus, relasi ke role tetap tersimpan |

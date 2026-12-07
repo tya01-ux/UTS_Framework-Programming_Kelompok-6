@@ -1,76 +1,200 @@
-
 import {
+  ConflictException,
   Injectable,
   NotFoundException,
-  ConflictException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { Member } from '../members/entities/member.entity';
+import { Permission } from '../permissions/entities/permission.entity';
+import { RolePermission } from '../permissions/entities/role-permission.entity';
+import { CreateRoleDto } from './dto/create-role.dto';
+import { UpdateRoleDto } from './dto/update-role.dto';
 import { Role } from './entities/role.entity';
+import { UserRole } from './entities/user-role.entity';
 
 @Injectable()
 export class RolesService {
   constructor(
     @InjectRepository(Role)
     private readonly roleRepository: Repository<Role>,
+    @InjectRepository(UserRole)
+    private readonly userRoleRepository: Repository<UserRole>,
+    @InjectRepository(RolePermission)
+    private readonly rolePermissionRepository: Repository<RolePermission>,
+    @InjectRepository(Member)
+    private readonly userRepository: Repository<Member>,
+    @InjectRepository(Permission)
+    private readonly permissionRepository: Repository<Permission>,
   ) {}
 
-  // Create: Menambahkan role baru
-  async create(data: Partial<Role>): Promise<Role> {
-    const existingRole = await this.roleRepository.findOne({
-      where: { name: data.name },
-    });
-
-    if (existingRole) {
-      throw new ConflictException('Role sudah tersedia');
-    }
-
-    const role = this.roleRepository.create(data);
-    return this.roleRepository.save(role);
+  findAll(): Promise<Role[]> {
+    return this.roleRepository.find({ order: { createdAt: 'DESC' } });
   }
 
-  // Read: Menampilkan semua role
-  async findAll(): Promise<Role[]> {
-    return this.roleRepository.find();
-  }
-
-  // Read: Menampilkan role berdasarkan ID
-  async findOne(id: string): Promise<Role> {
-    const role = await this.roleRepository.findOne({
-      where: { id },
-    });
-
+  async findById(id: string): Promise<Role> {
+    const role = await this.roleRepository.findOneBy({ id });
     if (!role) {
-      throw new NotFoundException('Role tidak ditemukan');
+      throw new NotFoundException(`Role ${id} tidak ditemukan`);
     }
 
     return role;
   }
 
-  // Update: Mengubah data role
-  async update(id: string, data: Partial<Role>): Promise<Role> {
-    const role = await this.findOne(id);
+  async create(dto: CreateRoleDto): Promise<Role> {
+    const existingRole = await this.roleRepository.findOne({
+      where: { name: dto.name },
+      withDeleted: true,
+    });
+    if (existingRole) {
+      throw new ConflictException(`Role ${dto.name} sudah ada`);
+    }
 
-    if (data.name && data.name !== role.name) {
+    return this.roleRepository.save(this.roleRepository.create(dto));
+  }
+
+  async update(id: string, dto: UpdateRoleDto): Promise<Role> {
+    const role = await this.findById(id);
+
+    if (dto.name && dto.name !== role.name) {
       const existingRole = await this.roleRepository.findOne({
-        where: { name: data.name },
+        where: { name: dto.name },
+        withDeleted: true,
       });
-
       if (existingRole) {
-        throw new ConflictException('Nama role sudah digunakan');
+        throw new ConflictException(`Role ${dto.name} sudah ada`);
       }
     }
 
-    Object.assign(role, data);
-    return this.roleRepository.save(role);
+    return this.roleRepository.save(this.roleRepository.merge(role, dto));
   }
 
-  // Delete: Menghapus role
-  async remove(id: string): Promise<{ message: string }> {
-    const role = await this.findOne(id);
+  async remove(id: string): Promise<{ message: string; deletedId: string }> {
+    await this.findById(id);
+    await this.roleRepository.softDelete(id);
 
-    await this.roleRepository.remove(role);
+    return { message: `Role ${id} berhasil dihapus`, deletedId: id };
+  }
 
-    return { message: 'Role berhasil dihapus' };
+  async getUsers(roleId: string): Promise<UserRole[]> {
+    await this.findById(roleId);
+
+    return this.userRoleRepository.find({
+      where: { roleId },
+      relations: { user: true },
+      select: {
+        roleId: true,
+        userId: true,
+        user: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          isActive: true,
+        },
+      },
+      order: { userId: 'ASC' },
+    });
+  }
+
+  async assignUser(roleId: string, userId: number): Promise<UserRole> {
+    await this.findById(roleId);
+    const user = await this.userRepository.findOneBy({ id: userId });
+    if (!user) {
+      throw new NotFoundException(`User ${userId} tidak ditemukan`);
+    }
+
+    const existingAssignment = await this.userRoleRepository.findOneBy({
+      roleId,
+      userId,
+    });
+    if (existingAssignment) {
+      throw new ConflictException('User sudah ditambahkan ke role ini');
+    }
+
+    return this.userRoleRepository.save(
+      this.userRoleRepository.create({ roleId, userId }),
+    );
+  }
+
+  async removeUser(
+    roleId: string,
+    userId: number,
+  ): Promise<{ message: string }> {
+    await this.findById(roleId);
+    const assignment = await this.userRoleRepository.findOneBy({
+      roleId,
+      userId,
+    });
+    if (!assignment) {
+      throw new NotFoundException('User tidak terdaftar pada role ini');
+    }
+
+    await this.userRoleRepository.delete({ roleId, userId });
+    return { message: 'User berhasil dihapus dari role' };
+  }
+
+  async getPermissions(roleId: string): Promise<RolePermission[]> {
+    await this.findById(roleId);
+
+    return this.rolePermissionRepository.find({
+      where: { roleId },
+      relations: { permission: true },
+      select: {
+        roleId: true,
+        permissionId: true,
+        permission: {
+          id: true,
+          name: true,
+          description: true,
+          isActive: true,
+        },
+      },
+      order: { permissionId: 'ASC' },
+    });
+  }
+
+  async assignPermission(
+    roleId: string,
+    permissionId: string,
+  ): Promise<RolePermission> {
+    await this.findById(roleId);
+    const permission = await this.permissionRepository.findOneBy({
+      id: permissionId,
+    });
+    if (!permission) {
+      throw new NotFoundException(
+        `Permission ${permissionId} tidak ditemukan`,
+      );
+    }
+
+    const existingAssignment = await this.rolePermissionRepository.findOneBy({
+      roleId,
+      permissionId,
+    });
+    if (existingAssignment) {
+      throw new ConflictException('Permission sudah ditambahkan ke role ini');
+    }
+
+    return this.rolePermissionRepository.save(
+      this.rolePermissionRepository.create({ roleId, permissionId }),
+    );
+  }
+
+  async removePermission(
+    roleId: string,
+    permissionId: string,
+  ): Promise<{ message: string }> {
+    await this.findById(roleId);
+    const assignment = await this.rolePermissionRepository.findOneBy({
+      roleId,
+      permissionId,
+    });
+    if (!assignment) {
+      throw new NotFoundException('Permission tidak terdaftar pada role ini');
+    }
+
+    await this.rolePermissionRepository.delete({ roleId, permissionId });
+    return { message: 'Permission berhasil dihapus dari role' };
   }
 }

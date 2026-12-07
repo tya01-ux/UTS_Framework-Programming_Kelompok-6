@@ -8,10 +8,9 @@ import { ProjectMembersModule } from './project-members/project-members.module';
 import { TasksModule } from './tasks/tasks.module';
 import { CommentsModule } from './comments/comments.module';
 import { FilesModule } from './files/files.module';
-import { UsersModule } from './users/users.module';
-import { AuthModule } from './auth/auth.module';
 import { RolesModule } from './roles/roles.module';
 import { PermissionsModule } from './permissions/permissions.module';
+import { AuthModule } from './auth/auth.module';
 
 @Module({
   imports: [
@@ -40,10 +39,9 @@ import { PermissionsModule } from './permissions/permissions.module';
     TasksModule,
     CommentsModule,
     FilesModule,
-    UsersModule,
-    AuthModule,
     RolesModule,
     PermissionsModule,
+    AuthModule,
   ],
 })
 export class AppModule {}

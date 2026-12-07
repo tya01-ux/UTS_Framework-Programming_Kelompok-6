@@ -8,6 +8,9 @@ import { ProjectMembersModule } from './project-members/project-members.module';
 import { TasksModule } from './tasks/tasks.module';
 import { CommentsModule } from './comments/comments.module';
 import { FilesModule } from './files/files.module';
+import { RolesModule } from './roles/roles.module';
+import { PermissionsModule } from './permissions/permissions.module';
+import { AuthModule } from './auth/auth.module';
 
 @Module({
   imports: [
@@ -26,7 +29,7 @@ import { FilesModule } from './files/files.module';
         password: config.get<string>('DB_PASSWORD', ''),
         database: config.get<string>('DB_DATABASE', 'teamflow_db'),
         autoLoadEntities: true,
-        synchronize: true,
+        synchronize: false,
       }),
     }),
 
@@ -36,6 +39,9 @@ import { FilesModule } from './files/files.module';
     TasksModule,
     CommentsModule,
     FilesModule,
+    RolesModule,
+    PermissionsModule,
+    AuthModule,
   ],
 })
 export class AppModule {}
